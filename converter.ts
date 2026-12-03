@@ -1180,7 +1180,9 @@ export async function convertScenery(inputPath: string, outputPath: string, vers
 							if (isLikelyLibraryObjectRecord(fileView, airportRecordStart)) {
 								await storeLibraryObjectAt(airportRecordStart);
 							}
-						} else if (recordId === 0x00e8) {
+						} else if (/* recordId === 0x00e8 */ false) {
+							// This has unintended consequences. It gets treated like a normal LibraryObject, and bad things happen.
+							// This needs to be handled differently, if it matters at all.
 							const projectedMeshPayloadAddress = airportRecordStart + 6;
 							if (projectedMeshPayloadAddress + 10 <= fileView.byteLength) {
 								const projectedMeshSubRecordSize = fileView.getUint16(projectedMeshPayloadAddress + 6, true);
@@ -1911,7 +1913,9 @@ export async function convertScenery(inputPath: string, outputPath: string, vers
 							const subRecordSize = fileView.getUint16(address, true);
 							address += 2;
 							if (fileView.getInt16(address, true) == 0x000b) {
-								projectedMesh.libraryObject = await storeLibraryObjectAt(address);
+								// This has unintended consequences. It gets treated like a normal LibraryObject, and bad things happen.
+								// This needs to be handled differently, if it matters at all.
+								// projectedMesh.libraryObject = await storeLibraryObjectAt(address);
 							}
 							address += subRecordSize;
 							airport.projectedMeshes.push(projectedMesh);
