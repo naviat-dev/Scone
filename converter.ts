@@ -790,12 +790,12 @@ async function assembleModel(id: string, inputPath: string, outputPath: string, 
 
 				// Preprocess nodes to handle non-uniform scaling, and remove invisible objects
 				for (const node of nodes) {
-					if (node.mesh && meshes[node.mesh]) {
+					if (node.mesh != null && meshes[node.mesh] != null) {
 						for (const primitive of meshes[node.mesh].primitives) {
 							if (
-								primitive.material
-								&& materials[primitive.material]
-								&& materials[primitive.material].extensions
+								primitive.material != null
+								&& materials[primitive.material] != null
+								&& materials[primitive.material].extensions != null
 								&& (materials[primitive.material].extensions.ASOBO_material_environment_occluder || materials[primitive.material].extensions.ASOBO_material_invisible)
 							) {
 								delete node.mesh;
