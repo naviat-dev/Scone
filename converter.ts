@@ -789,23 +789,11 @@ async function assembleModel(id: string, inputPath: string, outputPath: string, 
 				}
 
 				// Preprocess nodes to handle non-uniform scaling, and remove invisible objects
-				for (const node of nodes) {
-					if (node.mesh != null && meshes[node.mesh] != null) {
-						for (const primitive of meshes[node.mesh].primitives) {
-							if (
-								primitive.material != null
-								&& materials[primitive.material] != null
-								&& materials[primitive.material].extensions != null
-								&& (materials[primitive.material].extensions.ASOBO_material_environment_occluder || materials[primitive.material].extensions.ASOBO_material_invisible)
-							) {
-								delete node.mesh;
-								break;
-							}
-						}
-					}
-					if (node.scale && Array.isArray(node.scale) && node.scale.length === 3) {
-						const scale = (node.scale[0] + node.scale[1] + node.scale[2]) / 3;
-						node.scale = [scale, scale, scale];
+				for (const material of materials) {
+					if (material.extensions && (material.extensions.ASOBO_material_environment_occluder || material.extensions.ASOBO_material_invisible)) {
+						material['extras'] = {
+							"removed": true
+						};
 					}
 				}
 
@@ -813,6 +801,24 @@ async function assembleModel(id: string, inputPath: string, outputPath: string, 
 				fs.writeFileSync(tempBinPath, binary);
 
 				let document: Document = await new NodeIO().read(tempGltfPath);
+				// Remove objects using materials marked as removed
+				for (const node of document.getRoot().listNodes()) {
+					node.traverse((child) => {
+						const scale = child.getScale();
+						const scaleAvg = (scale[0] + scale[1] + scale[2]) / 3;
+						child.setScale([scaleAvg, scaleAvg, scaleAvg]);
+						const mesh = child.getMesh();
+						if (mesh) {
+							for (const primitive of mesh.listPrimitives()) {
+								const material = primitive.getMaterial();
+								if (material && material.getExtras()?.removed) {
+									child.dispose();
+									break;
+								}
+							}
+						}
+					});
+				}
 				// Repair Asobo-specific geometry issues, then re-export for validation
 				applyAsoboGeometryRepair(document);
 				await new NodeIO().write(tempGltfPath, document);
