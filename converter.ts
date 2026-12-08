@@ -7,6 +7,7 @@ import { convertToDDS } from './texconv.js'
 import * as fs from 'fs';
 import * as path from 'path';
 import { totalmem } from 'node:os';
+import { createHash } from 'node:crypto';
 import { create } from 'xmlbuilder2';
 import { vec3, quat } from 'gl-matrix';
 import { Document, NodeIO, PropertyType, Scene } from '@gltf-transform/core';
@@ -238,7 +239,26 @@ async function buildLibraryObject(fileView: DataView, address: number, version: 
 	return { position: [longitude, latitude, altitude], flags, orientation: [pitch, bank, heading], imageComplexity, guid, scale };
 }
 
-async function buildSimObject(fileView: DataView, address: number, inputPath: string, configPathsByTitle: Map<string, string[]>, version: number): Promise<SimObject> {
+function parseConfigSections(text: string): Map<string, string>[] {
+	const sections: Map<string, string>[] = [];
+	let section: Map<string, string> | undefined;
+	for (const line of text.split(/\r\n|\r|\n/)) {
+		const trimmed = line.trim();
+		if (/^\[.*\]$/.test(trimmed)) {
+			section = new Map();
+			sections.push(section);
+			continue;
+		}
+		const match = /^([^=;#]+?)\s*=\s*(.*)$/.exec(trimmed);
+		if (section && match) {
+			const value = match[2].replace(/\s*[;].*$/, '').trim().replace(/^"(.*)"$/, '$1');
+			section.set(match[1].trim().toLowerCase(), value);
+		}
+	}
+	return sections;
+}
+
+export async function buildSimObject(fileView: DataView, address: number, inputPath: string, configPathsByTitle: Map<string, string[]>, version: number): Promise<SimObject> {
 	const longitude = (fileView.getInt32(address + 4, true) * (360.0 / 805306368.0)) - 180.0;
 	const latitude = 90.0 - (fileView.getInt32(address + 8, true) * (180.0 / 536870912.0));
 	let altitude = fileView.getInt32(address + 12, true) / 1000;
@@ -252,8 +272,8 @@ async function buildSimObject(fileView: DataView, address: number, inputPath: st
 	const scale = fileView.getFloat32(address + 44, true);
 	const containerTitleLength = fileView.getUint16(address + 48, true);
 	const containerPathLength = fileView.getUint16(address + 50, true);
-	const containerTitle = new TextDecoder().decode(getViewBytes(fileView, address + 52, containerTitleLength));
-	let containerPath = new TextDecoder().decode(getViewBytes(fileView, address + 52 + containerTitleLength, containerPathLength));
+	const containerTitle = new TextDecoder().decode(getViewBytes(fileView, address + 52, containerTitleLength)).replace(/\0+$/, '').trim();
+	let containerPath = new TextDecoder().decode(getViewBytes(fileView, address + 52 + containerTitleLength, containerPathLength)).replace(/\0+$/, '');
 	if (flags.includes(Flags.IsAboveAGL)) {
 		const terrainAltitude = await getAltitudeWS2(latitude, longitude, version);
 		if (terrainAltitude !== null) {
@@ -261,7 +281,7 @@ async function buildSimObject(fileView: DataView, address: number, inputPath: st
 		}
 	}
 	// Attempt to resolve the absolute path of the sim.cfg file
-	const matches = configPathsByTitle.get(containerTitle) ?? [];
+	const matches = configPathsByTitle.get(containerTitle.toLowerCase()) ?? [];
 	let mostLikelyMatchScore = -1;
 	let mostLikelyMatch: string = '';
 	for (const match of matches) {
@@ -299,39 +319,36 @@ async function buildSimObject(fileView: DataView, address: number, inputPath: st
 	}
 	const containerFolder: string = path.dirname(containerPath);
 	const containerText: string = fs.readFileSync(containerPath, 'utf-8');
-	const simObjRegex: RegExp = new RegExp(`title=${containerTitle}(?:\r\n|\r|\n)model=(.*)(?:\r\n|\r|\n)texture=(.*)`, 'i');
-	const simObjMatch: RegExpExecArray | null = simObjRegex.exec(containerText);
-	if (simObjMatch == null) {
+	const simObjSection = parseConfigSections(containerText).find(section => section.get('title')?.toLowerCase() === containerTitle.toLowerCase());
+	if (!simObjSection) {
 		console.warn(`Unable to find model/texture for sim object ${containerTitle} in ${mostLikelyMatch}`);
 		return simObj;
 	}
-	let modelIndex: string = simObjMatch[1].trim();
-	if (modelIndex !== '') {
-		modelIndex = `.${modelIndex}`
-	}
-	let textureIndex: string = simObjMatch[2].trim();
-	if (textureIndex !== '') {
-		textureIndex = `.${textureIndex}`
-	}
-	const modelCfgPath: string = path.join(containerFolder, `model${modelIndex}`, 'model.CFG');
-	if (!fs.existsSync(modelCfgPath)) {
-		console.warn(`Model CFG does not exist for model ${containerTitle}: ${modelCfgPath}`);
+	simObj.model = simObjSection.get('model') ?? '';
+	simObj.texture = simObjSection.get('texture') ?? '';
+	const modelFolder = path.join(containerFolder, simObj.model ? `model.${simObj.model}` : 'model');
+	const modelCfgPath = findCaseInsensitive(path.join(modelFolder, 'model.cfg'));
+	if (!modelCfgPath) {
+		console.warn(`Model CFG does not exist for model ${containerTitle}: ${modelFolder}`);
 		return simObj;
 	}
-	const xmlNames = fs.readFileSync(modelCfgPath, 'utf-8').split('\n').filter(line => line.trim().startsWith('normal=') && line.trim().endsWith('.xml'));
-	if (xmlNames.length === 0) {
+	const xmlName = parseConfigSections(fs.readFileSync(modelCfgPath, 'utf-8'))
+		.map(section => section.get('normal')).find(value => value && /\.xml$/i.test(value));
+	if (!xmlName) {
 		console.warn(`No XML name found in model CFG for model ${containerTitle}: ${modelCfgPath}`);
 		return simObj;
 	}
-	const xmlName = xmlNames[0].split('=')[1].trim();
-	const xmlPath = path.resolve(path.join(containerFolder, `model${modelIndex}`, xmlName).replace(/\\/g, path.sep).replace(/\//g, path.sep));
-	if (!fs.existsSync(xmlPath)) {
-		console.warn(`XML file does not exist for model ${containerTitle}: ${xmlPath}`);
+	const xmlPath = findCaseInsensitive(path.resolve(path.dirname(modelCfgPath), xmlName.replace(/\\/g, path.sep)));
+	if (!xmlPath) {
+		console.warn(`XML file does not exist for model ${containerTitle}: ${xmlName}`);
 		return simObj;
 	}
+	simObj.xmlPath = xmlPath;
 	let xmlDoc = null;
 	try {
-		xmlDoc = new DOMParser().parseFromString(fs.readFileSync(xmlPath, 'utf-8').trim(), 'application/xml');
+		// MSFS model files may have sibling ModelInfo and ModelBehaviors elements.
+		const xml = fs.readFileSync(xmlPath, 'utf-8').replace(/<\?xml[^?]*\?>/i, '').trim();
+		xmlDoc = new DOMParser().parseFromString(`<SconeModel>${xml}</SconeModel>`, 'application/xml');
 	} catch (error) {
 		console.warn(`Failed to parse XML for model ${containerTitle}: ${xmlPath}`);
 		return simObj;
@@ -353,26 +370,23 @@ async function buildSimObject(fileView: DataView, address: number, inputPath: st
 		if (!lod) {
 			continue;
 		}
-		const lodLevel = parseInt(lod.getAttribute('MinSize') || '0', 10);
+		const lodLevel = parseInt(lod.getAttribute('MinSize') || lod.getAttribute('minSize') || '0', 10);
 		if (lodLevel > maxLod) {
 			maxLod = lodLevel;
-			gltfPath = lod.getAttribute('ModelFile') || '';
-		}
-		if (maxLod === 0) {
-			break;
+			gltfPath = lod.getAttribute('ModelFile') || lod.getAttribute('modelFile') || '';
 		}
 	}
-	const gltfJsonPath: string = path.resolve(path.join(path.dirname(xmlPath), gltfPath));
-	if (!fs.existsSync(gltfJsonPath) || gltfPath === '') {
-		console.warn(`GLTF JSON file does not exist for model ${containerTitle}: ${gltfJsonPath}`);
+	const gltfJsonPath = gltfPath && findCaseInsensitive(path.resolve(path.dirname(xmlPath), gltfPath.replace(/\\/g, path.sep)));
+	if (!gltfJsonPath) {
+		console.warn(`GLTF JSON file does not exist for model ${containerTitle}: ${gltfPath}`);
 		return simObj;
 	}
 	simObj.gltfPath = gltfJsonPath;
 	const json = JSON.parse(fs.readFileSync(gltfJsonPath, 'utf-8'));
 	const binaryBufferName: string = (json.buffers as Array<{ uri: string }>)[0].uri;
-	const binBufferPath: string = path.resolve(path.join(path.dirname(gltfJsonPath), binaryBufferName));
-	if (!fs.existsSync(binBufferPath) || binaryBufferName === '') {
-		console.warn(`Binary buffer file does not exist for model ${containerTitle}: ${binBufferPath}`);
+	const binBufferPath = binaryBufferName && findCaseInsensitive(path.resolve(path.dirname(gltfJsonPath), decodeURIComponent(binaryBufferName).replace(/\\/g, path.sep)));
+	if (!binBufferPath) {
+		console.warn(`Binary buffer file does not exist for model ${containerTitle}: ${binaryBufferName}`);
 		return simObj;
 	}
 	simObj.binPath = binBufferPath;
@@ -498,6 +512,41 @@ function zstdFrameLength(data: Buffer) {
 		cursor += 4;
 	}
 	return cursor;
+}
+
+function simObjectVariantKey(simObject: SimObject): string {
+	return JSON.stringify([simObject.gltfPath, path.dirname(simObject.containerPath), simObject.texture.toLowerCase()]);
+}
+
+function resolveSimObjectTexture(simObject: SimObject, uri: string): string | null {
+	const containerFolder = path.dirname(simObject.containerPath);
+	const textureName = decodeURIComponent(uri).replace(/\\/g, '/').replace(/^(?:\.\.\/)*texture(?:\.[^/]+)?\//i, '');
+	const visited = new Set<string>();
+	const search = (directory: string): string | null => {
+		const resolved = findCaseInsensitive(directory);
+		if (!resolved || visited.has(resolved)) {
+			return null;
+		}
+		visited.add(resolved);
+		const texturePath = findCaseInsensitive(path.resolve(resolved, textureName));
+		if (texturePath && fs.statSync(texturePath).isFile()) {
+			return texturePath;
+		}
+		const cfgPath = findCaseInsensitive(path.join(resolved, 'texture.cfg'));
+		if (cfgPath) {
+			const fallbacks = parseConfigSections(fs.readFileSync(cfgPath, 'utf-8'))
+				.flatMap(section => [...section]).filter(([key]) => /^fallback\.\d+$/.test(key))
+				.sort(([a], [b]) => Number(a.split('.')[1]) - Number(b.split('.')[1]));
+			for (const [, fallback] of fallbacks) {
+				if (!fallback) continue;
+				const found = search(path.resolve(resolved, fallback.replace(/\\/g, path.sep)));
+				if (found) return found;
+			}
+		}
+		return null;
+	};
+	return search(path.join(containerFolder, simObject.texture ? `texture.${simObject.texture}` : 'texture'))
+		?? search(path.join(containerFolder, 'texture'));
 }
 
 async function assembleModel(id: string, inputPath: string, outputPath: string, tileIndex: number, modelReferences: any[], center: vec3, libraryObjects: Map<string, LibraryObject[]>, control?: ConversionControl) {
@@ -667,45 +716,36 @@ async function assembleModel(id: string, inputPath: string, outputPath: string, 
 					}
 					libraryObjectsForModel.push(...libraryObjects.get(guid) || []);
 				} else if (fs.existsSync(modelRef.gltfPath) && fs.existsSync(modelRef.binPath)) {
-					if (processedSimObjects.has(modelRef.gltfPath)) {
+					const simObject: SimObject = modelRef;
+					const variantKey = simObjectVariantKey(simObject);
+					if (processedSimObjects.has(variantKey)) {
 						continue;
 					}
-					processedSimObjects.add(modelRef.gltfPath);
-					modelRef = modelRef as SimObject;
-					name = modelRef.containerTitle;
+					processedSimObjects.add(variantKey);
+					name = simObject.containerTitle;
+					guid = createHash('sha256').update(variantKey).digest('hex').slice(0, 16);
 					json = JSON.parse(fs.readFileSync(modelRef.gltfPath, 'utf-8').trim());
 					binary = fs.readFileSync(modelRef.binPath);
-					const containerFolder = path.dirname(modelRef.containerPath);
 					for (const image of (json.images || []) as Array<any>) {
-						// Look for the texture files in either possible texture directory
 						if (!image || typeof image !== 'object') {
 							continue;
 						}
-
-						let uri: string = typeof image.uri === 'string' ? image.uri : '';
-						uri = decodeURIComponent(uri.replace(/\\/g, path.sep).replace(/\//g, path.sep));
-						if (uri.length === 0) {
-							continue;
-						} else if (uri.startsWith(`TEXTURE${path.sep}`)) {
-							uri = uri.replace(`TEXTURE${path.sep}`, '');
-						} else if (uri.startsWith(`texture${path.sep}`)) {
-							uri = uri.replace(`texture${path.sep}`, '');
+						if (typeof image.uri !== 'string' || image.uri.length === 0) continue;
+						const texturePath = resolveSimObjectTexture(simObject, image.uri);
+						if (!texturePath) {
+							console.warn(`Texture file does not exist for model ${modelRef.containerTitle}: ${image.uri}`);
 						}
-
-						const texturePathCandidates = [findCaseInsensitive(path.resolve(path.join(containerFolder, `texture${modelRef.textureIndex}`, uri))), findCaseInsensitive(path.resolve(path.join(containerFolder, `texture`, uri)))];
-						if (fs.existsSync(texturePathCandidates[0] || '')) {
-							image.extras = { absolutePath: texturePathCandidates[0] };
-							image.uri = `${path.basename(image.uri, path.extname(image.uri))}${modelRef.textureIndex}${path.extname(image.uri)}`;
-						} else if (fs.existsSync(texturePathCandidates[1] || '')) {
-							image.extras = { absolutePath: texturePathCandidates[1] };
-							image.uri = `${path.basename(image.uri, path.extname(image.uri))}${modelRef.textureIndex}${path.extname(image.uri)}`;
-						} else {
-							console.warn(`Texture file does not exist for model ${modelRef.containerTitle}: ${uri}`);
-						}
+						const absolutePath = texturePath ?? dummyTexturePath;
+						const textureId = createHash('sha256').update(texturePath ?? `${variantKey}:${image.uri}`).digest('hex').slice(0, 16);
+						image.extras = {
+							...(image.extras && typeof image.extras === 'object' ? image.extras : {}),
+							absolutePath,
+						};
+						image.uri = `${path.parse(path.basename(image.uri.replace(/\\/g, '/'))).name}-${textureId}.DDS`;
 					}
 					for (const simObject of modelReferences) {
-						if (simObject.gltfPath === modelRef.gltfPath) {
-							libraryObjectsForModel.push(modelRef);
+						if (simObject.gltfPath && simObjectVariantKey(simObject) === variantKey) {
+							libraryObjectsForModel.push(simObject);
 						}
 					}
 				} else {
@@ -722,14 +762,7 @@ async function assembleModel(id: string, inputPath: string, outputPath: string, 
 				const bufferViews = Array.isArray(json.bufferViews) ? json.bufferViews : [];
 				const images = Array.isArray(json.images) ? json.images : [];
 				const textures = Array.isArray(json.textures) ? json.textures : [];
-				const nodes = Array.isArray(json.nodes) ? json.nodes : [];
 				const materials = Array.isArray(json.materials) ? json.materials : [];
-
-				if (bufferViews.length === 0 || accessors.length === 0 || meshes.length === 0) {
-					console.info(`GLB in model ${name} (${guid}) has no mesh data; skipping.`);
-					// Advance j past this GLB record (type[4] + size[4] + payload[glbSize])
-					continue;
-				}
 
 				if (Array.isArray(json.buffers) && json.buffers.length > 0 && typeof json.buffers[0] === 'object' && json.buffers[0] !== null) {
 					(json.buffers[0] as Record<string, unknown>).uri = `temp-${guid}.bin`;
@@ -830,6 +863,14 @@ async function assembleModel(id: string, inputPath: string, outputPath: string, 
 				let tries = 0;
 				while (tries < config.maxRepairRetries && validation.issues.numErrors > 0) {
 					checkAbort(control);
+					// Check to see if this model still has anything useful for us
+					const root = document.getRoot();
+					if (root.listMeshes().length === 0 || root.listAccessors().length === 0 || root.listBuffers().length === 0) {
+						console.warn(`Model ${name} (${modelRef.guid}) has no useful geometry left; skipping repair.`);
+						validation.issues.numErrors = 0; // Mark as no errors to prevent further repair attempts
+						document = new Document(); // Replace with an empty document to prevent further processing
+						break;
+					}
 					tries++;
 					console.warn(`Attempt ${tries} to fix ${validation.issues.numErrors} errors for model ${name} (${modelRef.guid})`);
 					await repairDocument(document, tempGltfPath, validation.issues.messages);
@@ -1027,12 +1068,12 @@ export async function convertScenery(inputPath: string, outputPath: string, vers
 	reportStatus(id, control, 'Scanning config files...');
 	const configPathsByTitle = new Map<string, string[]>();
 	for (const file of getFilesRecursive(inputPath, '.cfg', false)) {
-		for (const line of fs.readFileSync(file, 'utf-8').split(/\r?\n/)) {
-			const match = /^title=(.*)$/.exec(line.trim());
-			if (match) {
-				const paths = configPathsByTitle.get(match[1]) ?? [];
+		for (const section of parseConfigSections(fs.readFileSync(file, 'utf-8'))) {
+			const title = section.get('title')?.toLowerCase();
+			if (title) {
+				const paths = configPathsByTitle.get(title) ?? [];
 				paths.push(file);
-				configPathsByTitle.set(match[1], paths);
+				configPathsByTitle.set(title, paths);
 			}
 		}
 	}
@@ -1112,7 +1153,7 @@ export async function convertScenery(inputPath: string, outputPath: string, vers
 				} else if (recordType === 0x19) { //SimObject
 					address -= 4; // Reverse back to get all of the bytes
 					const simObj = await buildSimObject(fileView, address, file, configPathsByTitle, version);
-					if (simObj.containerPath !== '') {
+					if (simObj.gltfPath && simObj.binPath) {
 						if (!simObjects.has(simObj.containerTitle)) {
 							simObjects.set(simObj.containerTitle, []);
 						}
@@ -1782,7 +1823,7 @@ export async function convertScenery(inputPath: string, outputPath: string, vers
 								}
 								else if (new DataView(sceneryObjectBytes.buffer, sceneryObjectBytes.byteOffset, sceneryObjectBytes.byteLength).getUint16(0, true) == 0x0019) {
 									const simObj = await buildSimObject(fileView, address, file, configPathsByTitle, version);
-									if (simObj.containerPath !== '') {
+									if (simObj.gltfPath && simObj.binPath) {
 										if (simObjects.has(simObj.containerTitle)) {
 											simObjects.get(simObj.containerTitle)!.push(simObj);
 										}
@@ -1807,7 +1848,7 @@ export async function convertScenery(inputPath: string, outputPath: string, vers
 								}
 								else if (new DataView(sceneryObjectBytes.buffer, sceneryObjectBytes.byteOffset, sceneryObjectBytes.byteLength).getUint16(0, true) == 0x0019) {
 									const simObj = await buildSimObject(fileView, address, file, configPathsByTitle, version);
-									if (simObj.containerPath !== '') {
+									if (simObj.gltfPath && simObj.binPath) {
 										if (simObjects.has(simObj.containerTitle)) {
 											simObjects.get(simObj.containerTitle)!.push(simObj);
 										}
@@ -2052,7 +2093,15 @@ export async function convertScenery(inputPath: string, outputPath: string, vers
 
 	totalModelCount = Array.from(modelReferencesByTile.values()).reduce((sum, l) => sum + l.length, 0);
 	console.info(`Found ${totalModelCount} models`);
-	if (totalModelCount === 0) {
+	for (const placements of simObjects.values()) {
+		for (const placement of placements) {
+			const tileIndex = getTileIndexFromCoord(placement.position[1], placement.position[0]);
+			if (!modelReferencesByTile.has(tileIndex)) {
+				modelReferencesByTile.set(tileIndex, []);
+			}
+		}
+	}
+	if (modelReferencesByTile.size === 0) {
 		return;
 	}
 
