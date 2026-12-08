@@ -4,7 +4,7 @@
 		<meta charset="UTF-8" />
 		<meta
 			http-equiv="Content-Security-Policy"
-			content="default-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self'"
+			content="default-src 'self'; img-src 'self' data:; script-src 'self' 'nonce-scone-disclaimer-focus'; style-src 'self'"
 		/>
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
 		<meta name="color-scheme" content="light" />
@@ -35,7 +35,7 @@
 			</div>
 		</div>
 
-		<div class="app-shell">
+		<div class="app-shell" inert>
 			<header class="title-bar">
 				<div class="title-bar-content">
 					<img class="app-logo" src="Assets/logo.png" alt="" />
@@ -110,6 +110,45 @@
 			</main>
 		</div>
 
+		<script nonce="scone-disclaimer-focus">
+			(() => {
+				const dialog = document.getElementById('launch-disclaimer');
+				const button = document.getElementById('dismiss-disclaimer');
+				const shell = document.querySelector('.app-shell');
+				const previousFocus = document.activeElement;
+				let open = true;
+
+				function dismiss() {
+					if (!open) return;
+					open = false;
+					observer.disconnect();
+					shell.inert = false;
+					const target = previousFocus !== document.body && previousFocus.isConnected
+						? previousFocus : document.getElementById('current-tab');
+					target.focus();
+				}
+
+				const observer = new MutationObserver(() => {
+					if (!dialog.isConnected || dialog.hidden || dialog.getAttribute('aria-hidden') === 'true' ||
+						getComputedStyle(dialog).display === 'none' || getComputedStyle(dialog).visibility === 'hidden') {
+						dismiss();
+					}
+				});
+				observer.observe(document.body, { childList: true, subtree: true, attributes: true,
+					attributeFilter: ['hidden', 'aria-hidden', 'class', 'style'] });
+				document.addEventListener('keydown', (event) => {
+					if (open && event.key === 'Tab') {
+						event.preventDefault();
+						button.focus();
+					}
+				});
+				document.addEventListener('focusin', (event) => {
+					if (open && !dialog.contains(event.target)) button.focus();
+				});
+				button.addEventListener('click', () => setTimeout(dismiss, 0));
+				button.focus();
+			})();
+		</script>
 		<script type="module" src="dist/renderer.js"></script>
 	</body>
 </html>
