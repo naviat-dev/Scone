@@ -309,7 +309,7 @@ function barycentric(
 	const dot20 = pointX * edge0X + pointY * edge0Y;
 	const dot21 = pointX * edge1X + pointY * edge1Y;
 	const denominator = dot00 * dot11 - dot01 * dot01;
-	if (Math.abs(denominator) < Number.EPSILON) return null;
+	if (Math.abs(denominator) <= Number.EPSILON * dot00 * dot11) return null;
 
 	const v = (dot11 * dot20 - dot01 * dot21) / denominator;
 	const w = (dot00 * dot21 - dot01 * dot20) / denominator;
