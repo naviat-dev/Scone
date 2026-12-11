@@ -314,31 +314,55 @@ function parseZipEntries(zipBuffer: Buffer): ZipEntry[] {
 	return entries;
 }
 
-function extractZipEntry(zipBuffer: Buffer, entry: ZipEntry, outputPath: string): void {
+export function extractZipEntry(zipPath: string, entry: ZipEntry, outputPath: string): void {
 	if ((entry.flags & 0x1) !== 0) {
 		throw new Error(`Unsupported encrypted ZIP entry: ${entry.name}`);
 	}
 
-	const localHeaderOffset = entry.localHeaderOffset;
-	if (
-		localHeaderOffset + 30 > zipBuffer.length
-		|| zipBuffer.readUInt32LE(localHeaderOffset) !== ZIP_LOCAL_FILE_HEADER_SIGNATURE
-	) {
-		throw new Error(`Invalid ZIP local header for ${entry.name}`);
+	const fd = fs.openSync(zipPath, 'r');
+	let compressedData: Buffer;
+	try {
+		const archiveSize = fs.fstatSync(fd).size;
+		const localHeaderOffset = entry.localHeaderOffset;
+		if (localHeaderOffset < 0 || localHeaderOffset + 30 > archiveSize) {
+			throw new Error(`Invalid ZIP local header for ${entry.name}`);
+		}
+
+		const readExactly = (buffer: Buffer, position: number, errorMessage: string): void => {
+			let bytesRead = 0;
+			while (bytesRead < buffer.length) {
+				const count = fs.readSync(fd, buffer, {
+					offset: bytesRead,
+					length: buffer.length - bytesRead,
+					position: position + bytesRead,
+				});
+				if (count === 0) {
+					throw new Error(errorMessage);
+				}
+				bytesRead += count;
+			}
+		};
+		const header = Buffer.alloc(30);
+		readExactly(header, localHeaderOffset, `Invalid ZIP local header for ${entry.name}`);
+		if (header.readUInt32LE(0) !== ZIP_LOCAL_FILE_HEADER_SIGNATURE) {
+			throw new Error(`Invalid ZIP local header for ${entry.name}`);
+		}
+
+		const localNameLength = header.readUInt16LE(26);
+		const localExtraLength = header.readUInt16LE(28);
+		const dataOffset = localHeaderOffset + 30 + localNameLength + localExtraLength;
+		if (dataOffset + entry.compressedSize > archiveSize) {
+			throw new Error(`ZIP entry data exceeds archive bounds: ${entry.name}`);
+		}
+		compressedData = Buffer.alloc(entry.compressedSize);
+		readExactly(compressedData, dataOffset, `ZIP entry data exceeds archive bounds: ${entry.name}`);
+	} finally {
+		fs.closeSync(fd);
 	}
 
-	const localNameLength = zipBuffer.readUInt16LE(localHeaderOffset + 26);
-	const localExtraLength = zipBuffer.readUInt16LE(localHeaderOffset + 28);
-	const dataOffset = localHeaderOffset + 30 + localNameLength + localExtraLength;
-	const dataEnd = dataOffset + entry.compressedSize;
-	if (dataEnd > zipBuffer.length) {
-		throw new Error(`ZIP entry data exceeds archive bounds: ${entry.name}`);
-	}
-
-	const compressedData = zipBuffer.subarray(dataOffset, dataEnd);
 	let data: Buffer;
 	if (entry.compressionMethod === ZIP_COMPRESSION_STORED) {
-		data = Buffer.from(compressedData);
+		data = compressedData;
 	} else if (entry.compressionMethod === ZIP_COMPRESSION_DEFLATE) {
 		data = zlib.inflateRawSync(compressedData);
 	} else {
@@ -422,8 +446,7 @@ function ensureWs3SubtileExtracted(tileFilePath: string, manifest: Ws3TileManife
 		return destinationPath;
 	}
 
-	const zipBuffer = fs.readFileSync(manifest.zipPath);
-	extractZipEntry(zipBuffer, entry, destinationPath);
+	extractZipEntry(manifest.zipPath, entry, destinationPath);
 	return destinationPath;
 }
 
