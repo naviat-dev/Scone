@@ -154,7 +154,6 @@ async function ensureTerrainTileDownloaded(index: number, tileFilePath: string, 
 	const terrainFiles = terrainFileNamesFromStg(stgBuffer.toString('utf-8'));
 	const targetDir = path.join(config.tempDir, `Terrain_WS${version}`, tileFilePath);
 	fs.mkdirSync(targetDir, { recursive: true });
-	fs.writeFileSync(path.join(targetDir, `${index}.stg`), stgBuffer);
 
 	for (const terrainFile of terrainFiles) {
 		const terrainUrl = `${folderUrl}/${terrainFile}.gz`;
@@ -165,6 +164,7 @@ async function ensureTerrainTileDownloaded(index: number, tileFilePath: string, 
 		const terrainBuffer = Buffer.from(await terrainResponse.arrayBuffer());
 		fs.writeFileSync(path.join(targetDir, `${terrainFile}.gz`), terrainBuffer);
 	}
+	fs.writeFileSync(path.join(targetDir, `${index}.stg`), stgBuffer);
 
 	return path.join(targetDir, `${index}.stg`);
 }
