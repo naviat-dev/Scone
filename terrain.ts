@@ -96,15 +96,28 @@ function terrainMeshPathForEntry(tileDirectory: string, terrainFile: string): st
 
 async function request(url: string, options?: RequestInit): Promise<Response> {
 	await REQUEST_SEMAPHORE.acquire();
-	let response = await fetch(url, options);
-	let tries = 1;
-	while (!response.ok && response.status !== 404 && tries < config.maxTileRetries) {
-		tries += 1;
-		await new Promise((resolve) => setTimeout(resolve, 1000));
-		response = await fetch(url, options);
+	try {
+		const maxTries = Math.max(1, config.maxTileRetries);
+		for (let tries = 1; tries <= maxTries; tries += 1) {
+			let response: Response;
+			try {
+				response = await fetch(url, options);
+			} catch (error) {
+				if (tries >= maxTries) {
+					throw error;
+				}
+				await new Promise((resolve) => setTimeout(resolve, 1000));
+				continue;
+			}
+			if (response.ok || response.status === 404 || tries >= maxTries) {
+				return response;
+			}
+			await new Promise((resolve) => setTimeout(resolve, 1000));
+		}
+		throw new Error('Request retries exhausted');
+	} finally {
+		REQUEST_SEMAPHORE.release();
 	}
-	REQUEST_SEMAPHORE.release();
-	return response;
 }
 
 function findExistingTerrainStgPath(tileFilePath: string, index: number, version: number): string {
