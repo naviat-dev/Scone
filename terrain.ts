@@ -74,7 +74,7 @@ function terrainSearchRootsForVersion(directory: string, version: number): strin
 function terrainFileNamesFromStg(stgText: string): string[] {
 	const names = new Set<string>();
 	for (const line of stgText.split(/\r?\n/)) {
-		const [, candidate] = line.split(' ');
+		const [, candidate] = line.replace(/\t| */, ' ').split(' ');
 		if (candidate?.endsWith('.btg')) {
 			names.add(candidate.trim());
 		}
