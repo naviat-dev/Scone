@@ -2,7 +2,7 @@ import { dummyTexturePath } from './assets.js';
 import { getTileIndexFromCoord, getCoordFromTileIndex, getFilePathFromTileIndex, getAltitudeWS2 } from './terrain.js';
 import { PlacementObject, LibraryObject, SimObject, Flags, Airport, Tower, Runway, RunwayStart, TaxiwayPoint, TaxiwayParking, TaxiwayPath, TaxiwayPathType, Apron, TaxiwaySign, PaintedLine, PaintedHatchedArea, ApronEdgeLights, Helipad, ProjectedMesh, Jetway, ModelReference } from './structures.js'
 import { config } from './config.js';
-import { applyAsoboGeometryRepair, repairDocument } from './repair.js';
+import { applyAsoboGeometryRepair, ignoreEmissiveRangeIssues, repairDocument } from './repair.js';
 import { convertToDDS } from './texconv.js'
 import * as fs from 'fs';
 import * as path from 'path';
@@ -860,6 +860,7 @@ async function assembleModel(id: string, inputPath: string, outputPath: string, 
 				let validation: any = await validator.validateString(JSON.stringify(json), {
 					ignoredIssues: ignoredIssues
 				});
+				ignoreEmissiveRangeIssues(validation.issues);
 				let tries = 0;
 				while (tries < config.maxRepairRetries && validation.issues.numErrors > 0) {
 					checkAbort(control);
@@ -878,6 +879,7 @@ async function assembleModel(id: string, inputPath: string, outputPath: string, 
 					validation = await validator.validateString(fs.readFileSync(tempGltfPath, 'utf-8'), {
 						ignoredIssues: ignoredIssues
 					});
+					ignoreEmissiveRangeIssues(validation.issues);
 				}
 
 				if (validation.issues.numErrors > 0) {

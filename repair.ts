@@ -10,6 +10,29 @@ interface RepairIssue {
     severity: number;
 }
 
+interface ValidationIssues {
+    numErrors: number;
+    messages?: RepairIssue[];
+}
+
+const EMISSIVE_FACTOR_POINTER = /^\/materials\/\d+\/emissiveFactor(?:\/[012])?$/;
+
+/** Drops out-of-range emissive factor messages (HDR emissive is intentionally preserved) and keeps numErrors consistent. */
+export function ignoreEmissiveRangeIssues(issues: ValidationIssues): void {
+    const messages = issues.messages ?? [];
+    let ignoredErrors = 0;
+    issues.messages = messages.filter((issue) => {
+        if (issue.code !== 'VALUE_NOT_IN_RANGE' || !EMISSIVE_FACTOR_POINTER.test(issue.pointer)) {
+            return true;
+        }
+        if (issue.severity === 0) {
+            ignoredErrors++;
+        }
+        return false;
+    });
+    issues.numErrors = Math.max(0, issues.numErrors - ignoredErrors);
+}
+
 interface SourceGltfAccessor {
     bufferView?: number;
     byteOffset?: number;
@@ -605,26 +628,34 @@ export async function repairDocument(document: Document, modelPath: string, issu
             case 'VALUE_NOT_IN_RANGE': {
                 const pointerPartsRange = issue.pointer.split('/');
                 const material = document.getRoot().listMaterials()[Number(pointerPartsRange[2])];
-                if (material) {
-                    const metallicFactor = material.getMetallicFactor();
-                    if (metallicFactor < 0 || metallicFactor > 1) {
-                        // Most times we don't want the metallic factor to get maxed out, so wrap it around instead
-                        console.log(`Adjusting metallic factor from ${metallicFactor} to be within [0, 1]`);
-                        material.setMetallicFactor(metallicFactor % 1);
+                if (pointerPartsRange[1] !== 'materials' || !material) {
+                    console.error(`No repair action defined for issue: ${issue.code} at ${issue.pointer}`);
+                    break;
+                }
+                const property = pointerPartsRange[3] === 'pbrMetallicRoughness' ? pointerPartsRange[4] : pointerPartsRange[3];
+                switch (property) {
+                    case 'metallicFactor': {
+                        const metallicFactor = material.getMetallicFactor();
+                        if (metallicFactor < 0 || metallicFactor > 1) {
+                            // Most times we don't want the metallic factor to get maxed out, so wrap it around instead
+                            console.log(`Adjusting metallic factor from ${metallicFactor} to be within [0, 1]`);
+                            material.setMetallicFactor(metallicFactor % 1);
+                        }
                         break;
                     }
-                    const emissiveFactor = material.getEmissiveFactor();
-                    if (emissiveFactor.some((value: number) => value < 0 || value > 1)) {
-                        console.log(`Adjusting emissive factor from [${emissiveFactor}] to be within [0, 1]`);
-                        material.setEmissiveFactor([Math.max(0, Math.min(1, emissiveFactor[0])), Math.max(0, Math.min(1, emissiveFactor[1])), Math.max(0, Math.min(1, emissiveFactor[2]))]);
+                    case 'baseColorFactor': {
+                        const baseColorFactor = material.getBaseColorFactor();
+                        if (baseColorFactor.some((value: number) => value < 0 || value > 1)) {
+                            console.log(`Adjusting base color factor from [${baseColorFactor}] to be within [0, 1]`);
+                            material.setBaseColorFactor([Math.max(0, Math.min(1, baseColorFactor[0])), Math.max(0, Math.min(1, baseColorFactor[1])), Math.max(0, Math.min(1, baseColorFactor[2])), Math.max(0, Math.min(1, baseColorFactor[3]))]);
+                        }
                         break;
                     }
-                    const baseColorFactor = material.getBaseColorFactor();
-                    if (baseColorFactor.some((value: number) => value < 0 || value > 1)) {
-                        console.log(`Adjusting base color factor from [${baseColorFactor}] to be within [0, 1]`);
-                        material.setBaseColorFactor([Math.max(0, Math.min(1, baseColorFactor[0])), Math.max(0, Math.min(1, baseColorFactor[1])), Math.max(0, Math.min(1, baseColorFactor[2])), Math.max(0, Math.min(1, baseColorFactor[3]))]);
+                    case 'emissiveFactor':
+                        // Intentionally preserved; see ignoreEmissiveRangeIssues.
                         break;
-                    }
+                    default:
+                        console.error(`No repair action defined for issue: ${issue.code} at ${issue.pointer}`);
                 }
                 break;
             }
