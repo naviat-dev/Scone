@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+	<head>
+		<meta charset="UTF-8" />
+		<meta
+			http-equiv="Content-Security-Policy"
+			content="default-src 'self'; img-src 'self' data:; script-src 'self' 'nonce-scone-disclaimer-focus'; style-src 'self'"
+		/>
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<meta name="color-scheme" content="light" />
+		<title>Scone</title>
+		<link rel="stylesheet" href="renderer.css" />
+	</head>
+	<body>
+		<div
+			id="launch-disclaimer"
+			class="launch-disclaimer"
+			role="dialog"
+			aria-modal="true"
+			aria-labelledby="launch-disclaimer-title"
+			aria-describedby="launch-disclaimer-text"
+		>
+			<div class="launch-disclaimer-panel">
+				<p class="launch-disclaimer-eyebrow">Disclaimer</p>
+				<h2 id="launch-disclaimer-title">Piracy Is Not A Victimless Crime</h2>
+				<p id="launch-disclaimer-text">
+					Scone is a tool that reads, analyzes, and reformats scenery designed for Microsoft Flight Simulator.<br />
+					It is intended for use only with legally obtained scenery and should not be used to circumvent copyright protections.<br />
+					If you are not sure whether your scenery is legally obtained, you should not use Scone with it.<br />
+					If the creator of the scenery has not granted permission for modifications, you should not use Scone with it.<br />
+				</p>
+				<button id="dismiss-disclaimer" class="button button-primary launch-disclaimer-button" type="button">
+					I Understand
+				</button>
+			</div>
+		</div>
+
+		<div class="app-shell" inert>
+			<header class="title-bar">
+				<div class="title-bar-content">
+					<img class="app-logo" src="Assets/logo.png" alt="" />
+					<div>
+						<h1>Scone</h1>
+					</div>
+				</div>
+			</header>
+
+			<main class="dashboard">
+				<aside class="sidebar">
+					<nav class="sidebar-navigation" aria-label="Scone sections" role="tablist">
+						<button
+							id="current-tab"
+							class="sidebar-link is-active"
+							type="button"
+							role="tab"
+							aria-selected="true"
+							aria-controls="section-host"
+							data-section="current"
+						>
+							<span class="sidebar-link-label">
+								<svg viewBox="0 0 24 24" aria-hidden="true">
+									<path d="M3 11.5 12 4l9 7.5v8a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z" />
+								</svg>
+								<span>Current Conversions</span>
+							</span>
+							<span id="current-task-count" class="sidebar-link-count">0</span>
+						</button>
+						<button
+							id="history-tab"
+							class="sidebar-link"
+							type="button"
+							role="tab"
+							aria-selected="false"
+							aria-controls="section-host"
+							tabindex="-1"
+							data-section="history"
+						>
+							<span class="sidebar-link-label">
+								<svg viewBox="0 0 24 24" aria-hidden="true">
+									<path d="M3 6.5h7l2 2h9v10a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z" />
+								</svg>
+								<span>Previous Conversions</span>
+							</span>
+							<span id="history-task-count" class="sidebar-link-count">0</span>
+						</button>
+						<button
+							id="settings-tab"
+							class="sidebar-link"
+							type="button"
+							role="tab"
+							aria-selected="false"
+							aria-controls="section-host"
+							tabindex="-1"
+							data-section="settings"
+						>
+							<span class="sidebar-link-label">
+								<svg viewBox="0 0 24 24" aria-hidden="true">
+									<path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7m8.3 4.8-1.7 1 .1 2-2.8 1.6-1.7-1-1.8 1-1.7-1 .1-2-1.7-1v-3.2l1.7-1-.1-2 2.8-1.6 1.7 1 1.8-1 1.7 1-.1 2 1.7 1z" />
+								</svg>
+								<span>Settings</span>
+							</span>
+						</button>
+					</nav>
+				</aside>
+
+				<section class="main-window" aria-live="polite">
+					<div id="app-message" class="app-message" role="status" hidden></div>
+					<div id="section-host"></div>
+				</section>
+			</main>
+		</div>
+
+		<script nonce="scone-disclaimer-focus">
+			(() => {
+				const dialog = document.getElementById('launch-disclaimer');
+				const button = document.getElementById('dismiss-disclaimer');
+				const shell = document.querySelector('.app-shell');
+				const previousFocus = document.activeElement;
+				let open = true;
+
+				function dismiss() {
+					if (!open) return;
+					open = false;
+					observer.disconnect();
+					shell.inert = false;
+					const target = previousFocus !== document.body && previousFocus.isConnected
+						? previousFocus : document.getElementById('current-tab');
+					target.focus();
+				}
+
+				const observer = new MutationObserver(() => {
+					if (!dialog.isConnected || dialog.hidden || dialog.getAttribute('aria-hidden') === 'true' ||
+						getComputedStyle(dialog).display === 'none' || getComputedStyle(dialog).visibility === 'hidden') {
+						dismiss();
+					}
+				});
+				observer.observe(document.body, { childList: true, subtree: true, attributes: true,
+					attributeFilter: ['hidden', 'aria-hidden', 'class', 'style'] });
+				document.addEventListener('keydown', (event) => {
+					if (open && event.key === 'Tab') {
+						event.preventDefault();
+						button.focus();
+					}
+				});
+				document.addEventListener('focusin', (event) => {
+					if (open && !dialog.contains(event.target)) button.focus();
+				});
+				button.addEventListener('click', () => setTimeout(dismiss, 0));
+				button.focus();
+			})();
+		</script>
+		<script type="module" src="dist/renderer.js"></script>
+	</body>
+</html>
