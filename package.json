@@ -29,7 +29,7 @@
     "electron": "^45.8.1",
     "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
-    "node": "26.15.0",
+    "node": "26.15.1",
     "ts-node": "^10.9.2",
     "typescript": "^7.0.2"
   },
