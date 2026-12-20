@@ -25,11 +25,11 @@
     "test": "npm run build:main && node --test dist/*.test.js"
   },
   "devDependencies": {
-    "@types/node": "^24.13.3",
+    "@types/node": "^26.6.12",
     "electron": "^45.8.1",
     "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
-    "node": "24.16.0",
+    "node": "26.15.0",
     "ts-node": "^10.9.2",
     "typescript": "^7.0.2"
   },
