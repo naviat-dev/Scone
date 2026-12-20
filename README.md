@@ -1,84 +1,88 @@
 # Scone
 
-Scone turns Microsoft Flight Simulator (MSFS) scenery packages into addons that can be used in FlightGear. This README focuses on the conversion workflow—what you need, how to prepare scenery, how to run a conversion, and what files to expect afterward.
+Scone converts Microsoft Flight Simulator (MSFS) scenery into scenery objects for FlightGear. It reads placement and model BGLs, resolves supported SimObjects and texture variants, repairs model geometry, and exports tiled glTF scenery.
 
-## 1. What You Need
+Use only legally obtained scenery that you have permission to modify. Conversion does not grant permission to redistribute the original or converted assets.
 
-- **Scenery source folder** containing the `scenery` subdirectory MSFS ships (BGLs, textures, etc.). If you extracted a package, point Scone at the folder that contains the `*.bgl` files.
-- **Output directory** with enough free space for meshes and copied DDS textures.
-- **Scone build** for your OS. Release packages include the standalone Node.js conversion runtime, so no separate Node.js installation is required.
+## Get started
 
-## 2. Prepare the Scenery Folder
+1. Download the release archive for your operating system and architecture from [GitHub Releases](https://github.com/naviat-dev/Scone/releases). Extract it and launch the packaged application. Release packages include the Node.js conversion runtime; you do not need to install Node.js separately.
+2. Keep the source package's BGLs, textures, and SimObjects together under one input folder. Choose a root that includes both placement and model BGLs; Scone searches its subfolders. SimObjects need their configuration, model, and texture folders in their original layout.
+3. Open Scone, read the disclaimer, and select **I Understand**.
+4. Open **Settings**. Set a default output path and choose the terrain version used by your FlightGear installation. Add local FlightGear scenery roots if available, then select **Save settings**.
+5. In **Current Conversions**, expand **Start a new conversion**. Enter or browse for the input and output folders, select **WS2** or **WS3**, and select **Run conversion**.
 
-1. Copy the scenery package you want to convert into a working location (e.g., `~/scenery/MyAirport/`).
-2. Ensure both **placement BGLs** (with scenery object placements) and **model BGLs** live under the same root; Scone reads every `*.bgl` it finds.
-3. If textures sit outside the package root, create a `Textures` (or similar) folder under the same root so Scone can find them while exporting.
+Scone creates the output folder if needed. Use a separate output folder from the source and allow space for models, textures, and downloaded terrain. Check your converted scenery in FlightGear: not every MSFS feature or material has a direct equivalent.
 
-## 3. Launch Scone & Configure Output
+## Settings
 
-1. Start the packaged app, or run `npm start` from a development checkout.
-2. Select **Settings** in the sidebar and set your preferred output folder. This path is suggested when creating new conversions, but can be changed per task.
-3. Select **Current Conversions** to return to the active queue.
+| Setting | Purpose |
+| --- | --- |
+| **Default output path** | Suggested destination for new tasks; each task can use a different path. The default is `SconeOutput` in your home directory. |
+| **Default terrain version** | WS2 or WS3; used as the initial selection for each new task. |
+| **Maximum repair retries** | Number of attempts to repair model validation errors, from 0 to 100. Default: 3. |
+| **Maximum texture resolution (pixels)** | Caps a texture's longest edge from 1 to 16384 pixels, preserving its aspect ratio. Default: 2048; textures are not upscaled. |
+| **Local scenery paths** | FlightGear scenery roots shared by conversions. Use **Add path**, **Up**, **Down**, and **Remove** to manage their search order. Paths must exist when saved. |
 
-**Maximum texture resolution** in Settings caps the longest texture edge (default: 2048 pixels; valid range: 1–16384). The saved value is applied when a conversion starts. DDS and KTX2 textures reuse smaller source mip levels where available; if the mip chain is too short, Scone decodes and downsizes the image while preserving its aspect ratio and generates a new mip chain. Textures are never upscaled.
+Select **Save settings** to apply changes. **Reset** restores the last saved values in the form, not factory defaults. Settings are stored in `~/.scone/config.json`.
 
-KTX2 BC1/BC2/BC3 textures are exported with legacy DXT1/DXT3/DXT5 DDS headers for FlightGear compatibility. BC7 and BC4/BC5 are decoded to legacy uncompressed RGBA DDS; BC5 normal maps retain the reconstructed blue channel. Decoded/resized textures may use more disk space than compressed originals. Unsupported formats or supercompression schemes report an error rather than silently exporting an incompatible texture.
+### Terrain and elevation
 
-## 4. Create a Conversion Task
+Select the same terrain version and local scenery roots that FlightGear uses. Terrain is used to calculate the elevation of above-ground placements; using different terrain can make objects sink or float. Scone searches configured roots in order, then its temporary cache. For WS2, roots can contain `Terrain_WS2` or `Terrain`; for WS3, `Terrain_WS3` is checked.
 
-1. Select **Start a new conversion** to expand the task form.
-2. Set **Input path** to the scenery root you prepared.
-3. Set **Output path** to the destination for the converted scenery.
-4. Click **Run conversion** to queue it, or **Cancel** to collapse the form.
+When terrain data is not available locally, Scone may download it from TerraSync and cache it in the system temporary directory under `scone`. An internet connection and free temporary disk space may therefore be needed. WS2 sampling uses the terrain mesh surface; an unavailable WS2 elevation is reported as an error rather than assumed to be sea level. WS3 also uses VPB height-field data when applicable.
 
-Tasks appear as cards showing status, current step, and cancellation options.
+## Conversions and cancellation
 
-## 5. Monitor the Conversion
+Scone runs one conversion at a time; additional tasks wait in the queue. Each card shows its input, output, terrain version, status, and progress weighted by source model size. Failed items count as processed, so a full progress bar does not guarantee every model succeeded.
 
-Scone processes each BGL twice:
+- **Remove from queue** cancels a task that has not started.
+- **Cancel and save progress** requests a stop and retains output already written. The current tile may be incomplete.
+- **Cancel entirely** terminates the conversion process. It does **not** remove files already written; the current output can be incomplete.
 
-1. **Placement pass** – records every `LibraryObject` placement and determines which tiles need exports.
-2. **Model pass** – pulls each GUID’s model, converts the embedded GLB, and merges it into per-tile scenes.
+Completed, failed, and cancelled tasks appear under **Previous Conversions**, with timestamps and any task-level error. Task history is kept only while Scone is running. Detailed conversion warnings and errors are written to the application's console; launch from a terminal when investigating a problem.
 
-During conversion, the task card shows the current operation and a progress bar weighted by the source size of each model. You can:
+Scone scans placements and model data separately, then assembles objects per FlightGear tile. It can resolve supported SimObject model and texture variants, including `texture.cfg` fallback paths. Missing source models or textures are reported; verify the result even if the task completes.
 
-- **Cancel & Save Progress** – stop after finishing the current tile and keep produced output.
-- **Cancel Entirely** – abort immediately without writing more files.
+## Output and installation
 
-## 6. Output Layout
+Output is written beneath the chosen destination:
 
-Each tile ends up under `Objects/<lonBucket>/<latBucket>/<lon>/<lat>/`. Inside that folder you’ll see:
+```text
+<output>/
+  Objects/<10-degree-bucket>/<1-degree-bucket>/
+    <tile>.stg
+    <tile>.gltf
+    <tile>.bin
+    <textures>.DDS
+```
 
-| File | Description |
-| ------ | ------------- |
-| `<tile>.gltf/.glb` | Exported glTF scene (if glTF enabled). Textures referenced beside it. |
-| `<tile>.ac` | AC3D world with deduplicated vertices, corrected normals, and MSFS coordinate adjustments (if AC3D enabled). |
-| `<tile>.xml` | ***Diabled currently:*** Only when both formats are produced: references both models and adds rotate/select animations so FlightGear or other sims can choose formats. |
-| `<tile>.stg` | Placement entry referencing `.gltf`, `.ac`, or `.xml` plus the tile center coordinates. |
-| `*.dds` textures | Copied base color, metallic/roughness, normal, occlusion, and emissive textures discovered during conversion. |
+The `.stg` places the tile's glTF scene, the `.bin` contains geometry, and DDS files contain textures. Scone currently exports glTF scenery; it does not offer an AC3D output selector. Use a FlightGear build with glTF scenery support.
 
-## 7. Format-Specific Tips
+Add the **output root** (the folder containing `Objects`) to FlightGear's scenery paths. Keep the generated files together and check scenery path order if another scenery package overrides the same area. Use a separate destination or back up existing output before converting again: generated tile files can be overwritten.
 
-### glTF / GLB
+## Textures
 
-- glTF files are lighter and support PBR materials natively, but are only usable in the nightly builds of FlightGear. More data from the original scenery pack is preserved in glTF exports.
+DDS and KTX2 inputs reuse suitable smaller mip levels when possible. Otherwise, Scone decodes and resizes the image and generates mipmaps. Supported KTX2 BC1/BC2/BC3 textures are exported as legacy DXT1/DXT3/DXT5 DDS; BC7 and BC4/BC5 are decoded to uncompressed DDS. Unsupported formats or supercompression report errors, and decoded textures can use more disk space.
 
-### AC3D
+## Troubleshooting
 
-- AC3D files are generally heavier and do not natively support PBR materials, but they are usable in both the latest and nightly builds of FlightGear. While Scone attempts to map PBR materials to AC3D’s simpler format, some visual fidelity may be lost and material mismatches can occur.
+- **No objects appear:** Check that the input root contains both placement and model BGLs, and that SimObject files are included. Check the console for missing files or model errors.
+- **Objects sink or float:** Confirm the selected WS2/WS3 version and local scenery paths match FlightGear's active terrain. Check for terrain download or sampling errors, then reconvert and inspect the new output.
+- **Textures are missing or incorrect:** Keep the package's texture and SimObject directories intact and check the console for missing files. Some MSFS materials or extensions may not convert exactly.
+- **Conversion fails or only some objects appear:** Review **Previous Conversions** and the console. Individual models may fail even when the overall task finishes. Check free disk space and try adjusting **Maximum repair retries**.
+- **FlightGear reports an unhandled DX10 texture format:** Reconvert with this version; existing exports are not modified automatically. Unsupported source formats still require attention.
+- **A large conversion appears stalled:** Tile processing and terrain downloads can take time. Watch the task status and console, check memory and disk space, or try a smaller input package. The conversion runs in a separate Node.js process with an expandable heap.
 
-## 8. Troubleshooting Checklist
+## Build from source
 
-- **“No models found”** – verify the scenery folder actually contains model BGLs (look for `modellib.BGL` equivalents). Scone now searches case-insensitively, but the files must still exist.
-- **Textures missing in exports** – ensure the source folder contains the referenced DDS files. Scone logs each missing texture in the console/terminal.
-- **FlightGear reports “unhandled DX10 pixel format”** – re-run the conversion with this version of Scone. Previously exported textures are not modified automatically; new exports use compatible legacy DDS headers for supported formats.
-- **AC3D looks mirrored** – check that you’re viewing with a left-handed coordinate system. The exporter already mirrors to match Blender; no manual flips should be required.
-- **Large exports stall** – conversions run per tile; if a huge tile appears stuck, watch the log for progress. Use “Cancel & Save” to stop after the current tile, then re-run with a smaller scenery subset.
-- **Large conversions and memory** – packaged builds run conversions in a bundled standalone Node.js process. Its V8 heap ceiling is set above the machine's physical RAM so Electron's per-isolate heap limit does not terminate otherwise viable conversions.
+Install Node.js 24 and npm, then run:
 
-## 9. Getting the App
+```sh
+npm ci
+npm start
+```
 
-- **Download** – grab the latest release artifact (`scone-<platform>-<arch>.zip`) from the GitHub Releases page.
-- **Build yourself** – install Node.js 24, run `npm ci`, then run `npm run package`. The packaging step embeds the correct standalone Node.js runtime for the current OS and architecture.
+Use `npm test` for the test suite, `npm run build` to compile, and `npm run package` to create a packaged app in `release/`. Packaging embeds a standalone Node.js runtime for the build machine's platform and architecture. CI builds Linux, Windows, and macOS x64/arm64 packages and publishes release archives from `main`.
 
-Happy converting! Open an issue if you hit problems or have ideas to streamline the workflow further.
+See [LICENSE](LICENSE) for Scone's license.
