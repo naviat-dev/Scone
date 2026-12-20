@@ -7,6 +7,21 @@ on:
       - dev
       - dev-typescript-conversion
       - release/**
+    paths:
+      - '**/*.ts'
+      - '**/*.cts'
+      - '**/*.js'
+      - '**/*.cjs'
+      - '**/*.mjs'
+      - '**/*.py'
+      - '**/*.html'
+      - '**/*.css'
+      - 'Assets/**'
+      - 'Tools/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'tsconfig.json'
+      - '.github/workflows/ci.yml'
   pull_request:
     types: [opened, synchronize, reopened]
     branches:
@@ -14,6 +29,21 @@ on:
       - dev
       - dev-typescript-conversion
       - release/**
+    paths:
+      - '**/*.ts'
+      - '**/*.cts'
+      - '**/*.js'
+      - '**/*.cjs'
+      - '**/*.mjs'
+      - '**/*.py'
+      - '**/*.html'
+      - '**/*.css'
+      - 'Assets/**'
+      - 'Tools/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'tsconfig.json'
+      - '.github/workflows/ci.yml'
   workflow_dispatch:
 
 permissions:
@@ -97,13 +127,13 @@ jobs:
 
       - name: Archive application output
         shell: bash
-        run: tar -czf "electron-${{ matrix.os }}-${{ matrix.arch }}.tar.gz" -C release .
+        run: tar -czf "scone-${{ matrix.os }}-${{ matrix.arch }}.tar.gz" -C release .
 
       - name: Upload application artifact
         uses: actions/upload-artifact@v4
         with:
-          name: electron-${{ matrix.os }}-${{ matrix.arch }}
-          path: electron-${{ matrix.os }}-${{ matrix.arch }}.tar.gz
+          name: scone-${{ matrix.os }}-${{ matrix.arch }}
+          path: scone-${{ matrix.os }}-${{ matrix.arch }}.tar.gz
           if-no-files-found: error
           retention-days: 14
 
@@ -138,7 +168,7 @@ jobs:
       - name: Download application artifacts
         uses: actions/download-artifact@v4
         with:
-          pattern: electron-*
+          pattern: scone-*
           path: dist
           merge-multiple: true
 

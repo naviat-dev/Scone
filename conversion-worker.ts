@@ -80,7 +80,7 @@ function postFinalMessage(message: WorkerStatusMessage): void {
 			console.error('Unable to send the final conversion status.', error);
 			process.exitCode = 1;
 		}
-		if (process.connected) {
+		if (process.connected && process.disconnect) {
 			process.disconnect();
 		}
 	});
