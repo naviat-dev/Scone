@@ -7,6 +7,21 @@ on:
       - dev
       - dev-typescript-conversion
       - release/**
+    paths:
+      - '**/*.ts'
+      - '**/*.cts'
+      - '**/*.js'
+      - '**/*.cjs'
+      - '**/*.mjs'
+      - '**/*.py'
+      - '**/*.html'
+      - '**/*.css'
+      - 'Assets/**'
+      - 'Tools/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'tsconfig.json'
+      - '.github/workflows/ci.yml'
   pull_request:
     types: [opened, synchronize, reopened]
     branches:
@@ -14,6 +29,21 @@ on:
       - dev
       - dev-typescript-conversion
       - release/**
+    paths:
+      - '**/*.ts'
+      - '**/*.cts'
+      - '**/*.js'
+      - '**/*.cjs'
+      - '**/*.mjs'
+      - '**/*.py'
+      - '**/*.html'
+      - '**/*.css'
+      - 'Assets/**'
+      - 'Tools/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'tsconfig.json'
+      - '.github/workflows/ci.yml'
   workflow_dispatch:
 
 permissions:
