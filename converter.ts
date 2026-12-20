@@ -17,6 +17,7 @@ import { DOMParser } from "@xmldom/xmldom";
 import validator from 'gltf-validator';
 import type { ConversionProgressItem, ConversionProgressState } from './task-types.js';
 import { decompress } from 'fzstd';
+import { geodeticToEcef, getWestUpNorthFrame } from './geodesy.js';
 
 
 export type ConversionAbortMode = 'save' | 'discard';
@@ -554,6 +555,8 @@ async function assembleModel(id: string, inputPath: string, outputPath: string, 
 	fs.mkdirSync(tempTilePath, { recursive: true });
 	const tileDocument: Document = new Document();
 	const processedSimObjects: Set<string> = new Set();
+	const centerEcef = geodeticToEcef(center[0], center[1], center[2]);
+	const centerFrame = getWestUpNorthFrame(center[0], center[1]);
 
 	try {
 		for (let modelRef of modelReferences) {
@@ -917,12 +920,25 @@ async function assembleModel(id: string, inputPath: string, outputPath: string, 
 
 					// Create a Node, and append source Scene's direct children.
 
-					const lonOffsetMeters = -(libObj.position[0] - center[0]) * 111320.0 * Math.cos(center[1] * Math.PI / 180.0);
-					const latOffsetMeters = (libObj.position[1] - center[1]) * 110540.0;
-					const altOffsetMeters = libObj.position[2] - center[2];
-					const rotation: quat = quat.fromEuler(quat.create(), libObj.orientation[0], -libObj.orientation[2], libObj.orientation[1]);
+					const objectFrame = getWestUpNorthFrame(libObj.position[0], libObj.position[1]);
+					const offset = vec3.subtract([0, 0, 0],
+						geodeticToEcef(libObj.position[0], libObj.position[1], libObj.position[2]),
+						centerEcef);
+					const translation: [number, number, number] = [
+						vec3.dot(offset, centerFrame[0]),
+						vec3.dot(offset, centerFrame[1]),
+						vec3.dot(offset, centerFrame[2]),
+					];
+					const frameRotation = quat.fromMat3(quat.create(), [
+						vec3.dot(centerFrame[0], objectFrame[0]), vec3.dot(centerFrame[1], objectFrame[0]), vec3.dot(centerFrame[2], objectFrame[0]),
+						vec3.dot(centerFrame[0], objectFrame[1]), vec3.dot(centerFrame[1], objectFrame[1]), vec3.dot(centerFrame[2], objectFrame[1]),
+						vec3.dot(centerFrame[0], objectFrame[2]), vec3.dot(centerFrame[1], objectFrame[2]), vec3.dot(centerFrame[2], objectFrame[2]),
+					]);
+					const rotation = quat.fromEuler(quat.create(), libObj.orientation[0], -libObj.orientation[2], libObj.orientation[1]);
+					quat.normalize(frameRotation, frameRotation);
+					quat.multiply(rotation, frameRotation, rotation);
 					const rootNode = tileDocument.createNode().setName(name)
-						.setTranslation([lonOffsetMeters, altOffsetMeters, latOffsetMeters])
+						.setTranslation(translation)
 						.setRotation([rotation[0], rotation[1], rotation[2], rotation[3]])
 						.setScale([scale, scale, scale]);
 

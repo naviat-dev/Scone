@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import zlib from 'node:zlib';
+import { vec3 } from 'gl-matrix';
+import { geodeticToEcef, getWestUpNorthFrame } from './geodesy.js';
 
-type Coordinates = { lat: number; lon: number };
 type BtgData = {
 	version: number;
 	epoch: number;
@@ -9,17 +10,14 @@ type BtgData = {
 	vertexOffsets: Array<[number, number, number]>;
 	triangles: Array<[number, number, number]>;
 };
-type Vertex = Coordinates & { alt: number };
 type TileTriangle = {
-	a: number;
-	b: number;
-	c: number;
-	minLat: number;
-	maxLat: number;
-	minLon: number;
-	maxLon: number;
+	a: vec3;
+	edge1: vec3;
+	edge2: vec3;
+	normal: vec3;
+	normalSquared: number;
 };
-type TileModel = { vertices: Vertex[]; triangles: TileTriangle[] };
+type TileModel = { center: vec3; triangles: TileTriangle[] };
 type HeightFieldTile = {
 	columns: number;
 	rows: number;
@@ -39,8 +37,6 @@ type HeightFieldModel = { tiles: HeightFieldTile[] };
 type BtgProperty = { type: number; data: Buffer };
 type BtgElement = { byteLength: number; data: Buffer };
 
-const WGS84_A = 6378137.0;
-const WGS84_E2 = 6.69437999014e-3;
 const OSG_HEADER_LOW = 0x6c910ea1;
 const OSG_HEADER_HIGH = 0x1afb4545;
 const OSG_ATTR_CUSTOM_DOMAINS = 0x1;
@@ -241,98 +237,46 @@ function parseBtg(buffer: Buffer): BtgData {
 	return { version, epoch, center, vertexOffsets, triangles };
 }
 
-function ecefToLla(x: number, y: number, z: number): Coordinates & { alt: number } {
-	const semiMinorAxis = WGS84_A * Math.sqrt(1 - WGS84_E2);
-	const secondEccentricitySquared = (WGS84_A ** 2 - semiMinorAxis ** 2) / semiMinorAxis ** 2;
-	const horizontalDistance = Math.hypot(x, y);
-	const theta = Math.atan2(WGS84_A * z, semiMinorAxis * horizontalDistance);
-	const lon = Math.atan2(y, x);
-	const lat = Math.atan2(
-		z + secondEccentricitySquared * semiMinorAxis * Math.sin(theta) ** 3,
-		horizontalDistance - WGS84_E2 * WGS84_A * Math.cos(theta) ** 3,
-	);
-	const sinLat = Math.sin(lat);
-	const primeVerticalRadius = WGS84_A / Math.sqrt(1 - WGS84_E2 * sinLat * sinLat);
-	const alt = horizontalDistance / Math.cos(lat) - primeVerticalRadius;
-
-	return { lat: lat * 180 / Math.PI, lon: lon * 180 / Math.PI, alt };
-}
-
 function buildTileModel(btg: BtgData): TileModel {
-	const vertices = btg.vertexOffsets.map(([deltaX, deltaY, deltaZ]) => {
-		const position = ecefToLla(
-			btg.center[0] + deltaX,
-			btg.center[1] + deltaY,
-			btg.center[2] + deltaZ,
-		);
-		return position;
-	});
-
 	const triangles = btg.triangles.flatMap(([a, b, c]): TileTriangle[] => {
-		const first = vertices[a];
-		const second = vertices[b];
-		const third = vertices[c];
+		const first = btg.vertexOffsets[a];
+		const second = btg.vertexOffsets[b];
+		const third = btg.vertexOffsets[c];
 		if (!first || !second || !third) return [];
-		return [{
-			a,
-			b,
-			c,
-			minLat: Math.min(first.lat, second.lat, third.lat),
-			maxLat: Math.max(first.lat, second.lat, third.lat),
-			minLon: Math.min(first.lon, second.lon, third.lon),
-			maxLon: Math.max(first.lon, second.lon, third.lon),
-		}];
+		const edge1 = vec3.subtract([0, 0, 0], second, first);
+		const edge2 = vec3.subtract([0, 0, 0], third, first);
+		const normal = vec3.cross([0, 0, 0], edge1, edge2);
+		const normalSquared = vec3.squaredLength(normal);
+		return normalSquared > 0 ? [{ a: first, edge1, edge2, normal, normalSquared }] : [];
 	});
 
-	return { vertices, triangles };
-}
-
-function barycentric(
-	px: number,
-	py: number,
-	ax: number,
-	ay: number,
-	bx: number,
-	by: number,
-	cx: number,
-	cy: number,
-): { u: number; v: number; w: number } | null {
-	const edge0X = bx - ax;
-	const edge0Y = by - ay;
-	const edge1X = cx - ax;
-	const edge1Y = cy - ay;
-	const pointX = px - ax;
-	const pointY = py - ay;
-	const dot00 = edge0X * edge0X + edge0Y * edge0Y;
-	const dot01 = edge0X * edge1X + edge0Y * edge1Y;
-	const dot11 = edge1X * edge1X + edge1Y * edge1Y;
-	const dot20 = pointX * edge0X + pointY * edge0Y;
-	const dot21 = pointX * edge1X + pointY * edge1Y;
-	const denominator = dot00 * dot11 - dot01 * dot01;
-	if (Math.abs(denominator) < Number.EPSILON) return null;
-
-	const v = (dot11 * dot20 - dot01 * dot21) / denominator;
-	const w = (dot00 * dot21 - dot01 * dot20) / denominator;
-	const u = 1 - v - w;
-	return u >= -1e-6 && v >= -1e-6 && w >= -1e-6 ? { u, v, w } : null;
+	return { center: btg.center, triangles };
 }
 
 function sampleAltitudeMeters(model: TileModel, lat: number, lon: number): number | null {
+	const origin = vec3.subtract([0, 0, 0], geodeticToEcef(lon, lat, 0), model.center);
+	const [, up] = getWestUpNorthFrame(lon, lat);
+	const delta: vec3 = [0, 0, 0];
+	const cross: vec3 = [0, 0, 0];
+	let highest: number | null = null;
+	// Match FlightGear's vertical intersection from 10,000 m down to -1,000 m.
 	for (const triangle of model.triangles) {
-		if (lat < triangle.minLat || lat > triangle.maxLat || lon < triangle.minLon || lon > triangle.maxLon) {
+		const denominator = vec3.dot(triangle.normal, up);
+		if (Math.abs(denominator) <= Number.EPSILON * Math.sqrt(triangle.normalSquared)) {
 			continue;
 		}
-
-		const first = model.vertices[triangle.a];
-		const second = model.vertices[triangle.b];
-		const third = model.vertices[triangle.c];
-		const weights = barycentric(lon, lat, first.lon, first.lat, second.lon, second.lat, third.lon, third.lat);
-		if (weights) {
-			return weights.u * first.alt + weights.v * second.alt + weights.w * third.alt;
+		vec3.subtract(delta, triangle.a, origin);
+		const altitude = vec3.dot(triangle.normal, delta) / denominator;
+		if (!Number.isFinite(altitude) || altitude < -1000 || altitude > 10000) continue;
+		vec3.scaleAndAdd(delta, origin, up, altitude);
+		vec3.subtract(delta, delta, triangle.a);
+		const v = vec3.dot(vec3.cross(cross, delta, triangle.edge2), triangle.normal) / triangle.normalSquared;
+		const w = vec3.dot(vec3.cross(cross, triangle.edge1, delta), triangle.normal) / triangle.normalSquared;
+		if (v >= -1e-6 && w >= -1e-6 && v + w <= 1 + 1e-6) {
+			highest = highest === null ? altitude : Math.max(highest, altitude);
 		}
 	}
-
-	return null;
+	return highest;
 }
 
 function readMarkedBlockEnd(reader: Reader, fileVersion: number): number {
