@@ -73,7 +73,7 @@
     "path": "^0.12.7",
     "pngjs": "^7.0.0",
     "tex-decoder": "^2.0.0",
-    "xmlbuilder2": "^4.0.3",
+    "xmlbuilder2": "^5.1.4",
     "xmldom": "^0.6.0"
   },
   "allowScripts": {
