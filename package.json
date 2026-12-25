@@ -31,7 +31,7 @@
     "esbuild": "^0.28.2",
     "node": "26.15.1",
     "ts-node": "^10.9.2",
-    "typescript": "^7.0.2"
+    "typescript": "^7.1.2"
   },
   "build": {
     "afterPack": "./scripts/verify-packaged-runtime.cjs",
