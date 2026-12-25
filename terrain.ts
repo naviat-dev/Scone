@@ -71,11 +71,11 @@ function terrainSearchRootsForVersion(directory: string, version: number): strin
 	return [path.join(directory, 'Terrain_WS3')];
 }
 
-function terrainFileNamesFromStg(stgText: string): string[] {
+function terrainFileNamesFromStg(stgText: string, includeBase = true): string[] {
 	const names = new Set<string>();
 	for (const line of stgText.split(/\r?\n/)) {
-		const [, candidate] = line.split(' ');
-		if (candidate?.endsWith('.btg')) {
+		const [type, candidate] = line.split(' ');
+		if ((includeBase || type !== 'OBJECT_BASE') && candidate?.endsWith('.btg')) {
 			names.add(candidate.trim());
 		}
 	}
@@ -120,16 +120,17 @@ async function request(url: string, options?: RequestInit): Promise<Response> {
 	}
 }
 
-function findExistingTerrainStgPath(tileFilePath: string, index: number, version: number): string {
+function findExistingTerrainStgPaths(tileFilePath: string, index: number, version: number): string[] {
+	const paths: string[] = [];
 	for (const directory of config.sceneryDirectories.concat([config.tempDir])) {
 		for (const root of terrainSearchRootsForVersion(directory, version)) {
 			const candidatePath = path.join(root, tileFilePath, `${index}.stg`);
 			if (fs.existsSync(candidatePath)) {
-				return candidatePath;
+				paths.push(candidatePath);
 			}
 		}
 	}
-	return '';
+	return paths;
 }
 
 async function ensureTerrainTileDownloaded(index: number, tileFilePath: string, version: number): Promise<string | null> {
@@ -151,13 +152,9 @@ async function ensureTerrainTileDownloaded(index: number, tileFilePath: string, 
 	}
 
 	const stgBuffer = Buffer.from(await stgResponse.arrayBuffer());
-	const terrainFiles = terrainFileNamesFromStg(stgBuffer.toString('utf-8'));
 	const targetDir = path.join(config.tempDir, `Terrain_WS${version}`, tileFilePath);
 	fs.mkdirSync(targetDir, { recursive: true });
 
-	for (const terrainFile of terrainFiles) {
-		await ensureTerrainMeshDownloaded(terrainFile, tileFilePath, version);
-	}
 	fs.writeFileSync(path.join(targetDir, `${index}.stg`), stgBuffer);
 
 	return path.join(targetDir, `${index}.stg`);
@@ -179,31 +176,51 @@ async function ensureTerrainMeshDownloaded(terrainFile: string, tileFilePath: st
 	return targetPath;
 }
 
-async function findAltitudeInTerrainTile(lat: number, lon: number, version: number): Promise<TerrainLookupResult> {
-	const index = getTileIndexFromCoord(lat, lon);
-	if (index < 0) {
-		return { altitude: null, hasTerrain: false };
-	}
-
+async function findAltitudeInTerrainTile(lat: number, lon: number, index: number, version: number, includeBase: boolean): Promise<TerrainLookupResult> {
 	const tileFilePath = getFilePathFromTileIndex(index);
-	const stgPath = findExistingTerrainStgPath(tileFilePath, index, version)
-		|| await ensureTerrainTileDownloaded(index, tileFilePath, version);
-	if (!stgPath) {
-		return { altitude: null, hasTerrain: false };
+	const stgPaths = findExistingTerrainStgPaths(tileFilePath, index, version);
+	const cachePath = path.join(config.tempDir, `Terrain_WS${version}`, tileFilePath, `${index}.stg`);
+	let hasTerrain = false;
+
+	for (let source = 0; source <= stgPaths.length; source += 1) {
+		const stgPath = source < stgPaths.length
+			? stgPaths[source]
+			: stgPaths.includes(cachePath) ? null : await ensureTerrainTileDownloaded(index, tileFilePath, version);
+		if (!stgPath) continue;
+
+		hasTerrain = true;
+		const terrainFiles = terrainFileNamesFromStg(fs.readFileSync(stgPath, 'utf-8'), includeBase);
+		let highest: number | null = null;
+		for (const terrainFile of terrainFiles) {
+			const meshPath = terrainMeshPathForEntry(path.dirname(stgPath), terrainFile)
+				?? await ensureTerrainMeshDownloaded(terrainFile, tileFilePath, version);
+			const altitude = findAltitudeMeters(meshPath, lat, lon, 2);
+			if (altitude !== null) {
+				highest = highest === null ? altitude : Math.max(highest, altitude);
+			}
+		}
+		if (highest !== null) return { altitude: highest, hasTerrain: true };
+		if (version !== 2) return { altitude: null, hasTerrain: true };
 	}
 
-	const terrainFiles = terrainFileNamesFromStg(fs.readFileSync(stgPath, 'utf-8'));
-	let highest: number | null = null;
-	for (const terrainFile of terrainFiles) {
-		const meshPath = terrainMeshPathForEntry(path.dirname(stgPath), terrainFile)
-			?? await ensureTerrainMeshDownloaded(terrainFile, tileFilePath, version);
-		const altitude = findAltitudeMeters(meshPath, lat, lon, 2);
-		if (altitude !== null) {
-			highest = highest === null ? altitude : Math.max(highest, altitude);
+	return { altitude: null, hasTerrain };
+}
+
+function adjacentTerrainTileIndices(lat: number, lon: number, index: number): number[] {
+	const indices = new Set<number>();
+	for (const latOffset of [-0.125, 0, 0.125]) {
+		const adjacentLat = lat + latOffset;
+		if (adjacentLat < -90 || adjacentLat >= 90) continue;
+		const width = getTileWidth(Math.abs(adjacentLat));
+		for (const lonOffset of [-width, 0, width]) {
+			const adjacentLon = ((lon + lonOffset + 540) % 360) - 180;
+			const adjacentIndex = getTileIndexFromCoord(adjacentLat, adjacentLon);
+			if (adjacentIndex >= 0 && adjacentIndex !== index) {
+				indices.add(adjacentIndex);
+			}
 		}
 	}
-
-	return { altitude: highest, hasTerrain: true };
+	return [...indices];
 }
 
 function parseWs3TileOrigin(tileFilePath: string): { baseLon: number; baseLat: number } {
@@ -477,24 +494,38 @@ async function sampleWs3VpbAltitude(lat: number, lon: number, tileFilePath: stri
 }
 
 export async function getAltitudeWS2(lat: number, lon: number, version: number): Promise<number | null> {
-	const terrainAltitude = await findAltitudeInTerrainTile(lat, lon, version);
-	if (version === 2) {
-		if (terrainAltitude.altitude === null) {
-			throw new Error(`Unable to sample WS2 terrain elevation at ${lat}, ${lon}.`);
-		}
-		return terrainAltitude.altitude;
-	}
-
-	if (!terrainAltitude.hasTerrain) {
-		return null;
-	}
-	if (terrainAltitude.altitude !== null) {
-		return terrainAltitude.altitude;
-	}
-
 	const index = getTileIndexFromCoord(lat, lon);
 	if (index < 0) {
-		return 0;
+		if (version === 2) {
+			throw new Error(`Unable to sample WS2 terrain elevation at ${lat}, ${lon}.`);
+		}
+		return null;
+	}
+
+	const [terrainAltitude, ...adjacentAltitudes] = await Promise.all([
+		findAltitudeInTerrainTile(lat, lon, index, version, true),
+		...adjacentTerrainTileIndices(lat, lon, index)
+			.map((adjacentIndex) => findAltitudeInTerrainTile(lat, lon, adjacentIndex, version, false)),
+	]);
+	let highest = terrainAltitude.altitude;
+	for (const adjacent of adjacentAltitudes) {
+		if (adjacent.altitude !== null) {
+			highest = highest === null ? adjacent.altitude : Math.max(highest, adjacent.altitude);
+		}
+	}
+
+	if (version === 2) {
+		if (highest === null) {
+			throw new Error(`Unable to sample WS2 terrain elevation at ${lat}, ${lon}.`);
+		}
+		return highest;
+	}
+
+	if (highest !== null) {
+		return highest;
+	}
+	if (!terrainAltitude.hasTerrain) {
+		return null;
 	}
 	return sampleWs3VpbAltitude(lat, lon, getFilePathFromTileIndex(index));
 }
